@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b4b36">
+  <title>Smart Coupon Studio · External QR Scanner</title>
+  <style>
+    :root{color-scheme:light;--green:#0b4b36;--green2:#17664b;--gold:#c5a86a;--ink:#17231e;--muted:#65736c;--line:#dce5df;--bg:#f3f7f4}
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink)}
+    header{background:var(--green);color:#fff;padding:17px 18px;font-weight:700;letter-spacing:.02em}
+    main{max-width:620px;margin:22px auto;padding:0 14px 28px}
+    .card{background:#fff;border:1px solid var(--line);border-radius:18px;padding:18px;box-shadow:0 5px 22px rgba(15,55,37,.06)}
+    h1{font-size:23px;margin:0 0 6px}
+    p{line-height:1.5}
+    .muted{color:var(--muted);font-size:14px;margin:0 0 16px}
+    #reader{width:100%;min-height:260px;overflow:hidden;border-radius:14px;background:#f7faf8}
+    #reader video{object-fit:cover}
+    .actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+    button{appearance:none;border:0;border-radius:12px;padding:14px 12px;font-size:16px;font-weight:700;cursor:pointer}
+    button:disabled{opacity:.45;cursor:not-allowed}
+    .primary{background:var(--green);color:#fff}
+    .secondary{background:#fff;border:1px solid var(--line);color:var(--green)}
+    #status{margin-top:14px;border-radius:12px;padding:12px 14px;background:#f1f5f2;color:#40534a;font-size:14px;line-height:1.45}
+    #status.ok{background:#e7f5eb;color:#145c35}
+    #status.error{background:#fff0ee;color:#9b2f24}
+    #fallback{display:none;margin-top:14px}
+    textarea{width:100%;min-height:86px;border:1px solid var(--line);border-radius:10px;padding:10px;font-size:13px;word-break:break-all}
+    .small{font-size:12px;color:var(--muted);margin-top:12px}
+    @media(max-width:420px){main{margin:14px auto}.card{padding:14px}.actions{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+<header>SMART COUPON STUDIO · AMGT FEST 20</header>
+<main>
+  <section class="card">
+    <h1>QR Scanner</h1>
+    <p class="muted">สแกน QR จากคูปอง ระบบจะส่ง Token กลับไปตรวจสอบใน Smart Coupon Studio โดยไม่แลกคูปองอัตโนมัติ</p>
+    <div id="reader"></div>
+    <div class="actions">
+      <button id="startBtn" class="primary" type="button">Start Camera</button>
+      <button id="stopBtn" class="secondary" type="button" disabled>Stop Camera</button>
+    </div>
+    <div id="status" role="status" aria-live="polite">กำลังตรวจสอบการเชื่อมต่อกับ Smart Coupon Studio...</div>
+    <div id="fallback">
+      <p><strong>ไม่สามารถส่งผลกลับไปยังหน้าระบบได้</strong></p>
+      <p class="small">คัดลอก Token นี้แล้วนำไปวางในช่อง QR Token ของ Smart Coupon Studio ด้วยตนเอง อย่าส่ง Token ให้ผู้อื่น</p>
+      <textarea id="tokenText" readonly></textarea>
+      <button id="copyBtn" class="secondary" type="button">Copy Token</button>
+    </div>
+    <p class="small">หน้านี้ใช้กล้องเพื่ออ่าน QR เท่านั้น ไม่มีการบันทึก Token ลงฐานข้อมูลหรือส่งไปยังบริการอื่น</p>
+  </section>
+</main>
+
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script>
+(() => {
+  "use strict";
+
+  const params = new URLSearchParams(location.search);
+  const nonce = params.get("nonce") || "";
+  const targetOrigin = params.get("targetOrigin") || "";
+  const statusBox = document.getElementById("status");
+  const startBtn = document.getElementById("startBtn");
+  const stopBtn = document.getElementById("stopBtn");
+  const fallback = document.getElementById("fallback");
+  const tokenText = document.getElementById("tokenText");
+  let scanner = null;
+  let completed = false;
+
+  function setStatus(message, kind) {
+    statusBox.textContent = message;
+    statusBox.className = kind || "";
+  }
+
+  function isAllowedAppOrigin(value) {
+    try {
+      const u = new URL(value);
+      const h = u.hostname.toLowerCase();
+      return u.protocol === "https:" &&
+        (h === "script.google.com" ||
+         h === "script.googleusercontent.com" ||
+         h.endsWith(".googleusercontent.com"));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function ready() {
+    if (!nonce || nonce.length < 32) {
+      setStatus("ลิงก์เปิด Scanner ไม่สมบูรณ์ กรุณากลับไปกด Start Camera จาก Smart Coupon Studio ใหม่", "error");
+      startBtn.disabled = true;
+      return false;
+    }
+    if (!isAllowedAppOrigin(targetOrigin)) {
+      setStatus("ไม่พบต้นทาง Smart Coupon Studio ที่เชื่อถือได้ กรุณาเปิด Scanner จากปุ่ม Start Camera ในระบบเท่านั้น", "error");
+      startBtn.disabled = true;
+      return false;
+    }
+    if (!window.opener || window.opener.closed) {
+      setStatus("ไม่พบหน้าต่าง Smart Coupon Studio ที่เปิด Scanner นี้ กรุณาปิดหน้านี้และเปิดจากปุ่ม Start Camera อีกครั้ง", "error");
+      startBtn.disabled = true;
+      return false;
+    }
+    if (!window.Html5Qrcode) {
+      setStatus("โหลด QR scanner library ไม่สำเร็จ กรุณารีเฟรชหน้านี้ หรือตรวจสอบการเชื่อมต่ออินเทอร์เน็ต", "error");
+      startBtn.disabled = true;
+      return false;
+    }
+    setStatus("พร้อมใช้งาน กด Start Camera และอนุญาตให้เว็บไซต์เข้าถึงกล้อง");
+    return true;
+  }
+
+  async function stopCamera() {
+    if (scanner) {
+      try {
+        if (scanner.isScanning) await scanner.stop();
+        scanner.clear();
+      } catch (_) {}
+      scanner = null;
+    }
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+  }
+
+  async function onDecoded(decodedText) {
+    if (completed) return;
+    const token = String(decodedText || "").trim();
+    if (token.length < 30 || token.length > 512) {
+      setStatus("QR นี้ไม่อยู่ในรูปแบบ Token ของ Smart Coupon Studio กรุณาสแกน QR ของคูปองอีกครั้ง", "error");
+      return;
+    }
+
+    completed = true;
+    await stopCamera();
+
+    const payload = { type: "SCS_QR_SCAN", nonce: nonce, token: token };
+    try {
+      if (!window.opener || window.opener.closed) throw new Error("Parent window is no longer available");
+      window.opener.postMessage(payload, targetOrigin);
+      setStatus("อ่าน QR สำเร็จ ส่ง Token กลับไปยัง Smart Coupon Studio แล้ว กำลังตรวจสอบสถานะโดยไม่แลกคูปอง", "ok");
+      setTimeout(() => window.close(), 900);
+    } catch (e) {
+      tokenText.value = token;
+      fallback.style.display = "block";
+      setStatus("อ่าน QR สำเร็จ แต่ส่งกลับหน้าระบบไม่ได้ กรุณาใช้ Copy Token เป็นวิธีสำรอง", "error");
+    }
+  }
+
+  startBtn.addEventListener("click", async () => {
+    if (!ready()) return;
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error("Browser นี้ไม่รองรับการเปิดกล้อง กรุณาใช้ Safari หรือ Chrome รุ่นล่าสุด");
+      }
+      scanner = new Html5Qrcode("reader", {
+        verbose: false,
+        formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+        experimentalFeatures: { useBarCodeDetectorIfSupported: true }
+      });
+      startBtn.disabled = true;
+      stopBtn.disabled = false;
+      setStatus("กำลังเปิดกล้อง กรุณาอนุญาต Camera access...");
+      // Scan the FULL camera frame. A fixed 250x250 qrbox can crop out
+      // a small/offset coupon QR on some iPhone camera previews.
+      // Do not force a 1:1 video aspect ratio; let Safari use its native frame.
+      let decodeMisses = 0;
+      await scanner.start(
+        { facingMode: { ideal: "environment" } },
+        { fps: 15, disableFlip: true },
+        onDecoded,
+        () => {
+          decodeMisses++;
+          if (decodeMisses === 30) {
+            setStatus("กล้องทำงานแล้ว แต่ยังอ่าน QR ไม่ได้: จัด QR ให้อยู่กลางภาพ ให้เห็นขอบสีขาวรอบ QR ครบ และลองขยับมือถือห่าง/ใกล้ช้า ๆ");
+          }
+        }
+      );
+      setStatus("กล้องพร้อมแล้ว · กำลังอ่าน QR จากภาพเต็ม ไม่จำกัดกรอบสแกน");
+      // Show actual camera frame dimensions for troubleshooting, without
+      // accessing or uploading the video image.
+      setTimeout(() => {
+        const video = document.querySelector("#reader video");
+        if (video && video.videoWidth && video.videoHeight) {
+          setStatus("กล้องพร้อมแล้ว (" + video.videoWidth + " × " + video.videoHeight +
+            " px) · วาง QR ให้อยู่กลางภาพและให้เห็นขอบขาวรอบ QR ครบ");
+        }
+      }, 1200);
+    } catch (e) {
+      await stopCamera();
+      setStatus("เปิดกล้องไม่สำเร็จ: " + (e && e.message ? e.message : String(e)) +
+        " · ตรวจสอบสิทธิ์ Camera ของ Safari/Chrome แล้วลองอีกครั้ง", "error");
+    }
+  });
+
+  stopBtn.addEventListener("click", stopCamera);
+  document.getElementById("copyBtn").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(tokenText.value);
+      setStatus("คัดลอก Token แล้ว กลับไปวางใน Smart Coupon Studio", "ok");
+    } catch (_) {
+      tokenText.focus();
+      tokenText.select();
+      setStatus("เลือกข้อความ Token แล้ว กด Copy จากเมนูของอุปกรณ์", "ok");
+    }
+  });
+
+  window.addEventListener("pagehide", stopCamera);
+  ready();
+})();
+</script>
+</body>
+</html>
