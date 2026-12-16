@@ -167,7 +167,7 @@
       // Do not force a 1:1 video aspect ratio; let Safari use its native frame.
       let decodeMisses = 0;
       await scanner.start(
-        { facingMode: { ideal: "environment" } },
+        { facingMode: "environment" },
         { fps: 15, disableFlip: true },
         onDecoded,
         () => {
